@@ -394,7 +394,7 @@ src/tests/
     ├── tp_62/                         ✅  health.json snapshot (Alembic 0004)
     ├── at_7_1/                        ✅  mocked Pi pipeline → Render persist + ingest
     ├── at_7_2/                        ✅  camera + SPACE + stubbed events → cloud (dry-run)
-    ├── at_7_3/                        ✅  in-car three-maneuver E2E → SQLite + S3 + Postgres
+    ├── at_7_3/                        ✅  in-car three-stop drive notes (no harness script)
     ├── at_3_4/                        ✅  live motion + kNN bench
     └── edge/                          📋  Pi / hardware (optional, not default CI)
         └── .gitkeep                   📋
