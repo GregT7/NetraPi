@@ -23,6 +23,8 @@ This repo is a **monorepo**: edge (Pi), backend (FastAPI), and frontend (React) 
 
 ```
 NetraPi/
+├── README.md                          ✅  project + constraints
+├── .github/workflows/ci.yml           ✅  lint + unit tests; main-only Render/Vercel deploy + health
 └── src/
     ├── create_env.sh                  ✅  Linux/Pi venv + deps (numpy, opencv, pillow, tflite, scikit-learn, joblib, sqlmodel, alembic, psycopg2-binary, fastapi, uvicorn, httpx)
     ├── create_env.bat                 ✅  Windows venv + deps (same; tflite may warn — expected)
@@ -49,7 +51,7 @@ src/main/
 │   └── migrations/                    ✅  one Alembic tree; dialect from engine URL
 │       ├── env.py                     ✅  SQLModel metadata; loads edge/.env or process DATABASE_URL
 │       ├── script.py.mako             ✅
-│       └── versions/                  ✅  0001 schema + 0002 classification_type / edge-json snapshot + 0003 trip file_size_bytes + 0004 health_config
+│       └── versions/                  ✅  0001 schema; 0002 classification_type / edge-json; 0003 trip file_size_bytes; 0004 health_config; 0005 clip.public_visible; 0006 flag_def / clip_flag; 0007 hide synthetic clips; 0008 hide clips without real_world; 0009 error flag_def; 0010 buzzer play_on_safe; 0011 testing flag_def
 │
 ├── edge/                              ✅  Raspberry Pi — capture, detect, clip
 │   ├── README.md                      ✅  how to run capture, boot health, online/offline, drain
@@ -137,18 +139,19 @@ src/main/
 │   ├── Dockerfile                     ✅  image for Render and local Compose
 │   ├── compose.yml                    ✅  local only — `docker compose up` from this dir (context `src/main`)
 │   ├── requirements.txt               ✅  fastapi / uvicorn / httpx / boto3 / db pins
-│   ├── .env                           🏃  gitignored; DATABASE_URL (Supabase URI) + NETRAPI_API_KEY + AWS
+│   ├── .env                           🏃  gitignored; DATABASE_URL + NETRAPI_API_KEY + AWS; optional CORS_ORIGINS
 │   ├── README.md                      ✅  local uvicorn / env keys (create `.env` by hand)
 │   ├── DOCKER.md                      ✅  Docker Desktop prereq; `docker build` + Compose (TP-37)
 │   └── app/
 │       ├── __init__.py                ✅  puts src/main on path for `db`
-│       ├── main.py                    ✅  lifespan + routers
-│       ├── config.py                  ✅  pydantic-settings: DATABASE_URL; NETRAPI_API_KEY; optional AWS + SUPABASE_DB_*
-│       ├── s3.py                      ✅  presign PUT/GET + HEAD; keys MMM-YYYY/driving_session_id_{id}/{clips|trips}/{clip|trip}-{id}.mp4
+│       ├── main.py                    ✅  lifespan + routers + CORS
+│       ├── config.py                  ✅  pydantic-settings: DATABASE_URL; NETRAPI_API_KEY; optional AWS, CORS_ORIGINS, SUPABASE_DB_*
+│       ├── s3.py                      ✅  presign PUT/GET + HEAD; ingest clip GET 15 min; public clip GET 2 min
+│       ├── public_limits.py           ✅  public mint: 10/min/IP + max 20 live URLs
 │       ├── auth/                      ✅  device API key (TP-42)
 │       │   ├── __init__.py            ✅
 │       │   └── api_key.py             ✅  X-API-Key on /api/netrapi/*
-│       └── routes/                    ✅  Pi ingest — [backend_api.md](backend_api.md)
+│       └── routes/                    ✅  Pi ingest — [backend_api.md](backend_api.md); public playback — [frontend_playback.md](frontend_playback.md)
 │           ├── __init__.py            ✅
 │           ├── health.py              ✅  GET /health (TP-35)
 │           ├── ready.py               ✅  GET /api/netrapi/ready (TP-59)
@@ -157,16 +160,57 @@ src/main/
 │           ├── trip_segment.py        ✅  POST /api/netrapi/trip-segment (JSON prime)
 │           ├── driving_event.py       ✅  POST /api/netrapi/driving-event (TP-36 / nested children)
 │           ├── operational_exception.py ✅  POST /api/netrapi/operational-exception
-│           └── s3_upload.py           ✅  POST s3-upload-url, confirm, s3-download-url, confirm-local-delete
+│           ├── s3_upload.py           ✅  POST s3-upload-url, confirm, s3-download-url, confirm-local-delete
+│           └── public_clip.py         ✅  GET /api/public/clips (flags[]); POST /api/public/clip-download-url
 │
-└── frontend/                          📋  React on Vercel; no Dockerfile
-    ├── package.json                   📋
+└── frontend/                          ✅  Vite + React + TS + Tailwind SPA; no Dockerfile
+    ├── package.json                   ✅
+    ├── vite.config.ts                 ✅  Tailwind + Vitest; `/api` proxy to local FastAPI
+    ├── vercel.json                    ✅  SPA rewrite; Vercel project netrapi.vercel.app
+    ├── README.md                      ✅
+    ├── index.html                     ✅
+    ├── public/
+    │   ├── gifs/                      ✅  overview, hardware-setup, cam-mount, hotspot, pi, approach, classification, s3-persist
+    │   └── images/                    ✅  arducam, battery, buzzer, coral-tpu, iphone-11
     └── src/
-        ├── App.tsx                    📋
+        ├── main.tsx                   ✅
+        ├── App.tsx                    ✅  single-page layout
+        ├── index.css                  ✅  Tailwind v4
+        ├── test-setup.ts              ✅  Testing Library jest-dom
+        ├── lib/
+        │   └── clipAccuracy.ts        ✅  labeled match rate + ideal-scenario subset
         ├── components/
-        │   └── .gitkeep               📋
+        │   ├── layout/
+        │   │   └── SiteNav.tsx        ✅
+        │   ├── hero/
+        │   │   └── Hero.tsx           ✅
+        │   ├── overview/
+        │   │   └── Overview.tsx       ✅  architecture + LOO grid + live Field/Calibrated Results
+        │   ├── how-it-works/
+        │   │   ├── HowItWorks.tsx     ✅
+        │   │   ├── AreaMotionChart.tsx ✅
+        │   │   └── ClusterScatter.tsx ✅
+        │   ├── try-it-out/
+        │   │   ├── TryItOut.tsx       ✅  public mint, flag filters, match rate
+        │   │   ├── PlaybackStateDiagram.tsx ✅
+        │   │   └── PlaybackSeriesChart.tsx ✅
+        │   ├── links/
+        │   │   └── Links.tsx          ✅
+        │   ├── diagrams/
+        │   │   ├── MermaidDiagram.tsx ✅  mermaid.render + Iconify logos
+        │   │   ├── mermaidCharts.ts   ✅
+        │   │   ├── mermaidSetup.ts    ✅
+        │   │   ├── mermaidPopup.ts    ✅
+        │   │   ├── hardwareNodeCards.ts ✅  hover copy for hardware nodes
+        │   │   └── diagramIconPacks.ts ✅  Iconify subset for diagrams
+        │   └── charts/
+        │       ├── clusterData.ts     ✅
+        │       ├── areaMotion.json    ✅  How It Works area/motion series
+        │       ├── clipPoints.json    ✅  rolling vs run-through scatter
+        │       ├── stage1Pca.json     ✅
+        │       └── stage1Features.json ✅
         └── api/
-            └── .gitkeep               📋
+            └── publicPlayback.ts      ✅  GET /api/public/clips (flags); POST clip-download-url
 ```
 
 ### Deploy vs local dev
@@ -177,11 +221,11 @@ src/main/
 | Local backend stack | `src/main/backend/compose.yml` | No — dev machine only |
 | Edge on Pi | `src/main/edge/netrapi-edge.service` + `main.py` | Yes — Pi (systemd) |
 | Edge / test Python deps | `src/create_env.sh` (Pi) or `src/create_env.bat` (Windows) | Yes — creates `venv/` in cwd |
-| Frontend | `src/main/frontend/` | Yes → Vercel |
+| Frontend | `src/main/frontend/` | Yes → Vercel (`VITE_API_URL` → Render) |
 
 No separate `deploy/` folder — each app keeps its own deploy artifact (`Dockerfile` in backend, `.service` in edge).
 
-CI/CD (GitHub Actions) lives at repo root **`.github/workflows/`** when added.
+CI/CD is GitHub Actions at repo root **`.github/workflows/ci.yml`** (frontend lint/test/build + `pytest src/tests/unit`; deploy on `main` after those jobs pass).
 
 ### Database layout
 
@@ -288,7 +332,7 @@ src/tests/
 │   │   ├── test_writes.py             ✅  ↔ db/writes.py
 │   │   ├── test_config_snapshot.py    ✅  ↔ db/config_snapshot.py (fingerprint reuse + new snapshot)
 │   │   ├── test_models.py             ✅  ↔ db/models.py
-│   │   └── test_migrations.py         ✅  Alembic upgrade head + seed
+│   │   └── test_migrations.py         ✅  Alembic upgrade head + seed; 0008 hides non-real_world; 0009 seeds error; 0011 seeds testing
 │   │
 │   ├── backend/
 │   │   ├── conftest.py                ✅  sys.path + in-memory DATABASE_URL
@@ -304,11 +348,15 @@ src/tests/
 │   │           ├── test_driving_event.py   ✅  ↔ driving_event.py (nested children)
 │   │           ├── test_trip_segment.py    ✅  ↔ trip_segment.py
 │   │           ├── test_operational_exception.py ✅  ↔ operational_exception.py
-│   │           └── test_s3_upload.py       ✅  ↔ s3_upload.py
+│   │           ├── test_s3_upload.py       ✅  ↔ s3_upload.py
+│   │           └── test_public_clip.py     ✅  ↔ public_clip.py (list flags, hidden 404)
 │   │
 │   └── frontend/
+│       ├── tsconfig.json              ✅  IDE types; packages resolve from frontend/node_modules
 │       └── src/
-│           └── App.test.tsx           📋  stub ↔ frontend/src/App.tsx
+│           ├── App.test.tsx           ✅  ↔ frontend/src/App.tsx (Vitest via frontend package)
+│           ├── TryItOut.test.tsx      ✅  ↔ TryItOut flag filters + match rate
+│           └── clipAccuracy.test.ts   ✅  ↔ lib/clipAccuracy.ts
 │
 └── integration/
     ├── tp_26/                         ✅  stubbed event gate + clips
@@ -342,11 +390,11 @@ src/tests/
     ├── tp_58/                         ✅  offline Wi-Fi / internet (mocked boot)
     ├── tp_59/                         ✅  deployed GET /api/netrapi/ready
     ├── tp_60/                         ✅  online boot + keep-alive → offline
-    ├── tp_61/                         ✅  --drain-trips clips|trips|both + delete-after-drain
+    ├── tp_61/                         ✅  --drain clips|trips|both + delete-uploaded
     ├── tp_62/                         ✅  health.json snapshot (Alembic 0004)
     ├── at_7_1/                        ✅  mocked Pi pipeline → Render persist + ingest
     ├── at_7_2/                        ✅  camera + SPACE + stubbed events → cloud (dry-run)
-    ├── at_7_3/                        ✅  in-car three-maneuver E2E → SQLite + S3 + Postgres
+    ├── at_7_3/                        ✅  in-car three-stop drive notes (no harness script)
     ├── at_3_4/                        ✅  live motion + kNN bench
     └── edge/                          📋  Pi / hardware (optional, not default CI)
         └── .gitkeep                   📋
@@ -362,6 +410,6 @@ src/tests/
 4. `src/main/edge/netrapi/detection/` + `events/` stub ✅ (TP-18/TP-19 unit tests)  
 5. `src/main/edge/main.py` + `netrapi-edge.service` ✅  
 6. `src/main/data/clips/` and `src/main/data/trips/` — 🏃 created on first write; keep `src/main/data/` in `.gitignore`  
-7. Optional full-trip mode: `main.py --full-record` + `trip_recorder.json` (`segment_seconds`, default 300). Wi‑Fi trip upload: `main.py --drain-trips {clips,trips,both}`. After a successful drain: `--delete-after-drain {clips,trips,both}`. Standalone local MP4 cleanup: `--delete-uploaded-local` or `--delete-all-local`.  
+7. Optional full-trip mode: `main.py --full-record` + `trip_recorder.json` (`segment_seconds`, default 300). Wi‑Fi trip upload: `main.py --drain {clips,trips,both}`. After a successful drain: `--delete-uploaded`. Standalone cleanup: `--delete-uploaded` or `--delete-all`.  
 8. Event port ✅ — approach / motion / features / stop_classifier + approach/motion/knn JSON + joblib models (design: [event_detection.md](event_detection.md))  
 9. Buzzer ✅ — `netrapi/buzzer/` + `buzzer.json` (PWM beep on configured events; soft-fail GPIO)

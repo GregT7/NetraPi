@@ -70,6 +70,7 @@ Build a minimal, end-to-end smart dash cam system that detects stop-sign-related
 ### R-6.1 Upload Path
 - M-6.10: When connectivity is available (cellular hotspot or mobile data), the edge device shall upload video clips and full-session footage one at a time to private cloud object storage using temporary upload credentials issued by the backend API (presigned PUT); the edge device shall not store permanent cloud-storage credentials, and the system shall not maintain an offline upload queue.
 - M-6.11: The edge device shall provide a maintenance command that uploads pending event clips, pending trip files, or both when connectivity is available. After a successful drain, the command shall support deleting the corresponding local files that are already stored in cloud object storage.
+- M-6.12: Each uploaded event clip shall be stored as a directory in private object storage containing `clip.mp4`, `areas.json`, `motion.json`, and `transitions.json`.
 
 ### R-6.2 Cloud Storage
 - M-6.20: Uploaded video assets shall be stored in a private AWS S3 storage bucket.
@@ -82,12 +83,17 @@ Build a minimal, end-to-end smart dash cam system that detects stop-sign-related
 - M-7.13: The backend shall generate time-limited signed URLs for secure video playback.
 - M-7.14: The backend shall serve the deployed frontend with event metadata from the database and selected video assets from cloud storage via signed URLs.
 - M-7.15: The backend shall issue time-limited signed URLs authorizing the edge device to upload media objects to cloud object storage (presigned PUT).
+- M-7.16: Public clip-list and clip-playback URL routes shall not require the edge device API key. That key shall not be placed in the frontend build (no VITE_* embedding of NETRAPI_API_KEY). CORS on those routes shall not constitute authentication.
+- M-7.17: Signed GET URLs issued for video playback shall expire after 2 minutes.
+- M-7.18: The public playback URL mint shall allow at most 20 unexpired public GET signatures at once and shall rate-limit mint requests per client IP (10 requests per 60 seconds). Excess requests shall be rejected.
 
 ## R-8 Database
 ### R-8.1 Data Storage
 - M-8.10: Structured event metadata shall be stored in a cloud-hosted PostgreSQL database.
 - M-8.11: The paths to the stored video clips within the S3 bucket shall be included in database.
 - M-8.12: The paths to stored video clips in the s3 bucket shall be used to retrieve video clips.
+- M-8.13: The stored clip path shall identify the video object inside the per-clip directory so that `areas.json`, `motion.json`, and `transitions.json` can be derived.
+- M-8.14: Optional review flags shall be stored as `flag_def` lookup rows and `clip_flag` instances keyed to `clip`.
 
 ## R-9 Web Frontend (Interactive Portfolio)
 ### R-9.1 Portfolio Presentation
@@ -95,27 +101,30 @@ Build a minimal, end-to-end smart dash cam system that detects stop-sign-related
 - M-9.11: The interface shall include a concise project overview describing system goals, architecture, and constraints.
 
 ### R-9.2 Interactivity
-- M-9.20: The frontend shall allow filtering of events by date range and event type (run-through, rolling stop, complete stop).
 - M-9.21: The frontend shall display model classification accuracy metrics by comparing detected labels against manual ground-truth categories.
 - M-9.22: The frontend shall support video playback via signed URLs.
 - M-9.23: The frontend shall display event metadata and timestamps.
 - M-9.24: The frontend shall allow users to browse and select clips from the collected footage.
+- M-9.25: The Try-it-out section shall offer detailed analysis playback (default) and simple video-only playback, toggled by the visitor.
+- M-9.26: Detailed analysis playback shall synchronize a state diagram and area/motion graphs to clip playback time using native video controls without seeking.
+- M-9.27: The public clip list and mint shall include only clips whose `public_visible` flag is true. Clips that are not tagged `real_world` shall not be public_visible. `GET /api/public/clips` shall return all confirmed, `public_visible` clips, newest event first, not a newest-N subset.
+- M-9.28: The Try-it-out table shall mark clips tagged `in_operating_envelope` as Calibrated and shall show live Field Accuracy, False Positives (Unrelated-labeled count over the Field pool), Errors (error-tagged count over listed real-world clips), Calibrated Accuracy with correct/total clip counts, and Total Trip Time in hours. Field Accuracy shall be the auto-vs-hand match rate on labeled complete, rolling, run-through, and Unrelated clips, excluding `synthetic` and `error`. Unrelated (false positive) hand labels shall count in that Field fraction (a miss unless the model also predicted Unrelated). Clips tagged `error` shall appear with Label Error and shall not count toward Field, Calibrated, or False Positive lines. Total Trip Time shall be the sum of confirmed S3 `trip_segment` durations, cached locally, and refreshed when the public clip list fetch succeeds and the cached snapshot changed.
 
 ### R-9.3 Visualization
 - M-9.30: The frontend shall include at least one visualization of collected event or evaluation data.
 
 ### R-9.4 Transparency
-- M-9.40: The frontend shall display configuration parameters used during data collection.
 - M-9.41: The frontend shall provide access to source code and technical documentation.
 
 ### R-9.5 Model Evaluation
 - M-9.50: The frontend shall present per-class and overall classification accuracy for run-through, rolling stop, and complete stop.
 - M-9.51: The interface shall visually communicate agreement and disagreement between model predictions and manual labels.
 - M-9.52: The analysis shall frame results as an evaluation of stop-sign event detection performance, not driving-behavior change.
+- M-9.53: The frontend shall present live Field Accuracy (excluding synthetic and error clips, including Unrelated false positives in the labeled set) and Calibrated Accuracy with per-class percentages and clip counts.
 
 ## R-10 Deployment and Reliability
 ### R-10.1 Edge Runtime
-- M-10.10: The edge software shall run as a managed service on the Raspberry Pi.
+- M-10.10: The edge software shall be startable and stoppable as a systemd service on the Raspberry Pi. The service shall not start automatically on boot.
 
 ### R-10.2 CI/CD
 - M-10.20: Automated CI pipelines shall execute on repository updates, including linting and test suites.

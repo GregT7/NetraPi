@@ -11,6 +11,7 @@ Target ER for edge/cloud event metadata. Open constraints and review-time behavi
 - I want to play a clip in the frontend using a signed URL
 - I want to see the model's label next to my manual label and tell if they agree
 - I want overall and per-class accuracy after I finish review (including false positives and false negatives)
+- I want to tag clips with optional review flags (ideal operating envelope, real-world vs parking-lot) and score Field Accuracy on public real-world clips (synthetic clips are not public_visible)
 - I want stage-1 and stage-2 kNN accuracy, not just the final label
 - I want to find false negatives (missed events) and false positives from the type list
 - I want counts of events per driving session
@@ -20,6 +21,16 @@ Target ER for edge/cloud event metadata. Open constraints and review-time behavi
 ## Definition data
 
 Lookup rows that do not change per session. Alembic revision `0002` inserts `classification_type` once, plus the initial `edge-json` config snapshot. Flags say which FKs may point at the row (`auto_stage1` / `auto_stage2` on `auto_classification`, `manual` on a manual `classification`).
+
+Alembic `0006` inserts `flag_def` lookup rows. Optional review tags live in `clip_flag` (presence of a row means the flag applies; absence means not reviewed / not this property). `in_operating_envelope` is the composite “ideal scenario” tag (right-most lane, sign on the right, halt line close to the sign). `real_world` and `synthetic` are mutually exclusive; do not combine `in_operating_envelope` with `synthetic`, `error`, or `testing`. `testing` is mutually exclusive with `real_world` and `synthetic`. Alembic `0007` sets `public_visible = false` on clips tagged `synthetic`. Alembic `0008` sets `public_visible = false` on every clip that is not tagged `real_world`. Alembic `0009` seeds `error`. Error-tagged real-world clips stay listed; Try-it-out shows Label Error and accuracy ignores them. Alembic `0010` sets `buzzer_config.play_on_safe = true` on the `edge-json` seed so it matches live `buzzer.json`. Alembic `0011` seeds `testing` for pipeline-only clips (not real-world, not synthetic); they stay off the public list unless also tagged `real_world`.
+
+| value | Purpose |
+|---|---|
+| `in_operating_envelope` | Ideal scene: right-most lane, sign on the right, halt line close to the sign. Real-world only. |
+| `real_world` | Public-road clip with a real stop sign. |
+| `synthetic` | Parking-lot / homemade-sign training clip. Hidden from the public list (`public_visible` false). |
+| `error` | Unusable clip (recording glitch, truncated file, obstructed camera). Listed with Label Error; excluded from Field/Calibrated Accuracy. |
+| `testing` | Pipeline-only clip. Not real-world and not synthetic. Do not use for evaluation. Hidden from the public list unless also tagged `real_world`. |
 
 | value | is_unsafe | auto_stage1 | auto_stage2 | manual | Purpose |
 |---|---|---|---|---|---|
@@ -53,7 +64,7 @@ Designed outcomes:
 2. Local write succeeds → `init_local_stored = true`; S3 flags still **null**; `local_path` = Pi file path; `file_size_bytes` = on-disk size when the file exists (clip at persist; trip when the segment is finished)
 3. Local write fails → `init_local_stored = false`; S3 flags still **null**; `local_path` null
 4. Upload to S3 succeeds → `s3_stored = true`, `s3_key` = S3 key on **both** Postgres (via `confirm-s3-upload`) and Pi SQLite (via `CloudIngest` after confirm). Clips confirm during the drive; trip files confirm in the Wi‑Fi drain. Postgres `file_size_bytes` from S3 `ContentLength`; `init_local_deleted` still **false**/null (local file still on the Pi)
-5. Local delete succeeds → `init_local_deleted = true`; `local_path` cleared. Edge jobs: `--delete-uploaded-local` (only if `s3_stored` is true) or `--delete-all-local`. Cloud flags via `POST /confirm-local-delete`; S3 objects stay.
+5. Local delete succeeds → `init_local_deleted = true`; `local_path` cleared. Edge jobs: `--delete-uploaded` (only if `s3_stored` is true) or `--delete-all`. Cloud flags via `POST /confirm-local-delete`; S3 objects stay.
 6. Upload to S3 fails → `s3_stored = false`; `init_local_deleted` stays **null**; `s3_key` stays null
 
 S3 success and local delete are separate attempts. Frontend playback uses `s3_key` when `s3_stored` is true (signed URL). Still needs uploading: `init_local_stored = true` and `s3_stored` is null or false. Still needs local cleanup: `s3_stored = true` and `init_local_deleted` is false.
@@ -67,7 +78,7 @@ Same flags on `trip_segment` for full-session files.
 - `stage1_classification_type_id` — always set: `complete-stop` or `rolling-or-run-through`
 - `stage2_classification_type_id` — set only when stage 1 is `rolling-or-run-through`: `rolling-stop` or `run-through`
 
-`classification_type` flags decide which FKs are allowed: stage 1 → `auto_stage1`, stage 2 → `auto_stage2`, manual review → `manual`. Frontend filters use `manual = true`.
+`classification_type` flags decide which FKs are allowed: stage 1 → `auto_stage1`, stage 2 → `auto_stage2`, manual review → `manual`. Clip review tags (ideal scenario, real-world, parking-lot) are `flag_def` / `clip_flag`, not these booleans.
 
 ### Missed events
 
@@ -92,6 +103,8 @@ erDiagram
     event ||--o| event_trip_location: "may be in trip footage"
     event_trip_location }o--|| trip_segment: "points into"
     event ||--o| clip: "created a recording"
+    clip ||--o{ clip_flag: "may have"
+    clip_flag }o--|| flag_def: "is a"
     event ||--o{ classification: "has manual and potentially automatic"
     classification }o--|| classification_type: "has a"
     auto_classification |o--|| classification: "belongs to"
@@ -154,11 +167,24 @@ erDiagram
         boolean init_local_deleted
         boolean s3_stored
         int file_size_bytes
+        boolean public_visible
         int fps
         int order_number
         int num_frames
         datetime start_time
         datetime end_time
+    }
+
+    flag_def {
+        int id PK
+        String value
+        String note
+    }
+
+    clip_flag {
+        int id PK
+        int clip_id FK
+        int flag_def_id FK
     }
 
     classification {

@@ -2,7 +2,7 @@
 
 Pi-facing FastAPI contract: persist a driving session, prime **trip-segment** rows without sending those MP4s, persist events, and mint S3 URLs so the **edge** can PUT **event clips during the drive** and **trip files later on Wi‑Fi**. **No FastAPI route accepts file bytes.** Trip files rotate every `segment_seconds` (default 300 s) — too heavy for cellular in the lap loop. Cloud stack, the three databases (Pi SQLite local prod, Compose Postgres test-only, Supabase cloud prod), and credentials live in [cloud_architecture.md](cloud_architecture.md). Tables live in [schema_design.md](schema_design.md). Edge capture/clip writing is [event_clip_pipeline.md](event_clip_pipeline.md). Requirements: [mvs.md](../specs/mvs.md) R-6 / R-7 / R-8.
 
-This is the **ingest** surface only. It is not a replica of SQLite and it is not the portfolio frontend API.
+This is the **ingest** surface only. It is not a replica of SQLite and it is not the portfolio frontend API. Public Try-it-out playback (private bucket, short signed GET, rate-limited mint) is [frontend_playback.md](frontend_playback.md).
 
 ---
 
@@ -16,7 +16,7 @@ Give the Raspberry Pi a small set of HTTP calls so that it can:
 4. After a stop-sign encounter, persist **one driving event** and its children, then (if connected) **PUT the event clip to S3** (`s3-upload-url` → Pi PUT → `confirm-s3-upload`). Clips are 10–20 s and rare.
 5. **Later, on Wi‑Fi:** PUT **trip** files the same way (`trip_segment_id`). Video never transits Render. Trip MP4s never use cellular from the run cycle.
 
-The Pi does not hold AWS or Postgres credentials (decision 22). Device ingest uses header `X-API-Key` matching `NETRAPI_API_KEY` (TP-42; decision 46). The edge HTTP client is `netrapi.cloud_ingest.CloudIngest` (TP-49; decision 48): after each local SQLite write, the capture loop POSTs JSON and, for event clips, PUTs via a presigned URL. Before a session upsert, `sync_session` POSTs `master-config` so the FK exists (decision 56). `sync_trip_segment` is JSON-only. Trip files PUT later via `drain_trip_segments` / `main.py --drain-trips` (decision 54). Ingest failures are logged and do not abort the loop. Uploads stay **one at a time** (decision 21). **Event clips** may S3 during the drive; **trip segments** wait for Wi‑Fi (decision 33).
+The Pi does not hold AWS or Postgres credentials (decision 22). Device ingest uses header `X-API-Key` matching `NETRAPI_API_KEY` (TP-42; decision 46). The edge HTTP client is `netrapi.cloud_ingest.CloudIngest` (TP-49; decision 48): after each local SQLite write, the capture loop POSTs JSON and, for event clips, PUTs via a presigned URL. Before a session upsert, `sync_session` POSTs `master-config` so the FK exists (decision 56). `sync_trip_segment` is JSON-only. Trip files PUT later via `drain_trip_segments` / `main.py --drain` (decision 54). Ingest failures are logged and do not abort the loop. Uploads stay **one at a time** (decision 21). **Event clips** may S3 during the drive; **trip segments** wait for Wi‑Fi (decision 33).
 
 ---
 
@@ -37,7 +37,7 @@ Do **not** design or implement these until frontend work starts:
 
 - One edge device.
 - Ingest routes under `/api/netrapi/*` require header `X-API-Key` (M-7.10, TP-42). `GET /health` stays open (TP-35 uvicorn, TP-37 Compose, Render). Swagger `/docs` `/redoc` `/openapi.json` are local/Compose only; off on Render (decision 59).
-- Same SQLModel tables locally (SQLite) and in cloud (Supabase Postgres). Alembic `0001`–`0002` seed `classification_type` / `object_label` / initial `master_config`. `POST /master-config` find-or-creates additional snapshots when live edge JSON differs (decision 56). `classification_type` / `object_label` are still not ingest APIs.
+- Same SQLModel tables locally (SQLite) and in cloud (Supabase Postgres). Alembic `0001`–`0011`: `0002` seeds `classification_type` / `object_label` / initial `master_config`; `0005` adds `clip.public_visible`; `0006` seeds `flag_def` and creates `clip_flag`; `0007` sets `public_visible` false on synthetic-tagged clips; `0008` hides clips without `real_world`; `0009` seeds `error`; `0010` freezes `play_on_safe`; `0011` seeds `testing`. `POST /master-config` find-or-creates additional snapshots when live edge JSON differs (decision 56). `classification_type` / `object_label` / `flag_def` are still not ingest APIs.
 - Paths are **singular** when the call creates or acts on one record.
 - Build order matches Sprint 5/6 in [test.md](../specs/test.md): TP-34 `driving-session` → TP-35 `/health` → TP-36 `driving-event` (SQLite) → Compose (TP-37) → API key (TP-42) → `s3-upload-url` (TP-43) → Pi PUT to S3 → `confirm-s3-upload` (TP-47) → local E2E via `CloudIngest` (TP-49). `trip-segment` JSON prime matches TP-34/36 but has no dedicated TP yet.
 - FastAPI never receives video. Render only handles JSON + URL signing.
@@ -58,7 +58,7 @@ Full-session trip files rotate about every **`segment_seconds`** (default **300*
 
 ## 4. Sequence
 
-**Drive:** session → prime trip rows (no trip PUT) → event JSON → **clip** PUT. **Later Wi‑Fi:** `drain_trip_segments` / `main.py --drain-trips` — **trip** PUT, one file at a time.
+**Drive:** session → prime trip rows (no trip PUT) → event JSON → **clip** PUT. **Later Wi‑Fi:** `drain_trip_segments` / `main.py --drain` — **trip** PUT, one file at a time.
 
 ```mermaid
 sequenceDiagram
@@ -155,7 +155,7 @@ Requires `X-API-Key`. Proves Postgres (`SELECT 1`) and S3 (`HeadBucket` on the c
 
 Find or create a frozen config snapshot. Fingerprint is the operational JSON (camera modes + selected mode, preview, detector + allowed class **values**, event-manager triggers, approach, motion/ROI/Farneback, kNN paths + features, recording/display, trip, buzzer, health). `master_config.name` / `created_at` / `note` and all row `id`s are ignored. Edge **loads** JSON at startup (`AppConfig`); this call only records which snapshot a session used (decision 58).
 
-If the fingerprint matches any existing snapshot (including Alembic seed id 1 from live `src/main/edge/config`), return that `id` and **do not insert**. If it differs, insert a new `master_config` plus children and return the new `id`.
+If the fingerprint matches any existing snapshot (including the Alembic `edge-json` seed from live `src/main/edge/config`), return that `id` and **do not insert**. If it differs, insert a new `master_config` plus children and return the new `id`.
 
 Pi `RecordingManager` resolve order: local SQLite find-or-create from the JSON dir, then this POST (so `driving-session.master_config_id` exists in Postgres), then `start_session` with that id. `CloudIngest.sync_session` repeats the POST so Wi‑Fi drain still has the FK.
 
@@ -174,7 +174,7 @@ Pi `RecordingManager` resolve order: local SQLite find-or-create from the JSON d
 
 Drive started. One row. Session must exist before any `driving-event` for that drive.
 
-Unknown `master_config_id` is **400**. Call §5.2 first so the snapshot exists. Unchanged live JSON reuses Alembic seed id 1.
+Unknown `master_config_id` is **400**. Call §5.2 first so the snapshot exists. Unchanged live JSON reuses the Alembic `edge-json` seed snapshot.
 
 **Minimal body**
 
@@ -226,7 +226,7 @@ One stop-sign encounter. JSON is that `event` plus nested children — not the w
 | Nested piece | Role |
 | ------------ | ---- |
 | `event` | `id`, `driving_session_id`, `time` |
-| `clip` | Local clip row: `init_local_stored`, `file_size_bytes`, times, fps, frame counts. `s3_key` / `s3_stored` / `init_local_deleted` stay **null** until clip confirm / local-delete. Event retries do not wipe those flags or restore `local_path` after delete |
+| `clip` | Local clip row: `init_local_stored`, `file_size_bytes`, times, fps, frame counts. `s3_key` / `s3_stored` / `init_local_deleted` stay **null** until clip confirm / local-delete. `public_visible` defaults true (Alembic `0005`); hide with SQL, not ingest. Event retries do not wipe those flags or restore `local_path` after delete |
 | `classification` + `auto_classification` | Live pipeline label |
 | `knn_parameters` | Optional list of `{knn_feature_id, value}` (ids from that session’s `knn_config`) |
 | `approach_parameters` | Optional measurements; optional `fail_reasons` string list → `approach_fail_reason` |
@@ -283,12 +283,38 @@ The clip or trip **row must already exist** (`driving-event` for clips, `trip-se
 ```json
 {
   "url": "https://bucket.s3.amazonaws.com/...?X-Amz-Signature=...",
-  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10.mp4",
-  "method": "PUT"
+  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/clip.mp4",
+  "method": "PUT",
+  "objects": [
+    {
+      "name": "clip.mp4",
+      "url": "https://bucket.s3.amazonaws.com/...?X-Amz-Signature=...",
+      "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/clip.mp4",
+      "content_type": "video/mp4"
+    },
+    {
+      "name": "areas.json",
+      "url": "https://bucket.s3.amazonaws.com/...?X-Amz-Signature=...",
+      "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/areas.json",
+      "content_type": "application/json"
+    },
+    {
+      "name": "motion.json",
+      "url": "https://bucket.s3.amazonaws.com/...?X-Amz-Signature=...",
+      "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/motion.json",
+      "content_type": "application/json"
+    },
+    {
+      "name": "transitions.json",
+      "url": "https://bucket.s3.amazonaws.com/...?X-Amz-Signature=...",
+      "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/transitions.json",
+      "content_type": "application/json"
+    }
+  ]
 }
 ```
 
-The Pi PUTs the MP4 **directly to `url`**. That HTTP call is S3, not FastAPI.
+The Pi PUTs each listed object **directly to its `url`**. Those HTTP calls are S3, not FastAPI. Confirm HEADs the video and all three JSON sidecars before setting `s3_stored`.
 
 ### 5.7 `POST /api/netrapi/confirm-s3-upload`
 
@@ -299,7 +325,7 @@ JSON only. After the S3 PUT succeeds, the Pi tells FastAPI the object landed. Ba
 ```json
 {
   "clip_id": 10,
-  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10.mp4"
+  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/clip.mp4"
 }
 ```
 
@@ -309,7 +335,7 @@ JSON only. After the S3 PUT succeeds, the Pi tells FastAPI the object landed. Ba
 
 ```json
 {
-  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10.mp4",
+  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/clip.mp4",
   "s3_stored": true,
   "clip_id": 10,
   "file_size_bytes": 4096
@@ -322,7 +348,7 @@ Keep uploads **one at a time**. **Clips** may PUT during the drive when online. 
 
 ### 5.8 `POST /api/netrapi/s3-download-url`
 
-JSON only. The clip or trip row must already be **confirmed** (`s3_stored` true, `s3_key` set). FastAPI mints a time-limited S3 **GET** URL (clip 15 min, trip 60 min). The object stays private; unsigned GETs to the bucket URL fail (TP-46). Frontend JWT playback can reuse this later; Sprint 6 authenticates with `X-API-Key`.
+JSON only. The clip or trip row must already be **confirmed** (`s3_stored` true, `s3_key` set). FastAPI mints a time-limited S3 **GET** URL (clip 15 min, trip 60 min). The object stays private; unsigned GETs to the bucket URL fail (TP-46). Sprint 6 authenticates this **ingest** route with `X-API-Key`. Do not put that key in Vite. Public demo playback is `POST /api/public/clip-download-url` (no device key) — [frontend_playback.md](frontend_playback.md). JWT on `Authorization` stays reserved (decision 46 / 50).
 
 **Request**
 
@@ -339,7 +365,7 @@ JSON only. The clip or trip row must already be **confirmed** (`s3_stored` true,
 ```json
 {
   "url": "https://bucket.s3.amazonaws.com/...?X-Amz-Signature=...",
-  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10.mp4",
+  "object_key": "Aug-2026/driving_session_id_1/clips/clip-10/clip.mp4",
   "method": "GET",
   "clip_id": 10
 }
@@ -387,7 +413,7 @@ JSON only. After the Pi deletes a local clip or trip MP4, it tells FastAPI so Po
 }
 ```
 
-Edge entry points (no capture loop): `main.py --delete-uploaded-local` (only rows with `s3_stored` true) and `main.py --delete-all-local` (all finished local MP4s, plus leftover files in the clips/trips directories). Unfinished recordings are left on disk.
+Edge entry points (no capture loop): `main.py --delete-uploaded` (only rows with `s3_stored` true) and `main.py --delete-all` (all finished local MP4s, plus leftover files in the clips/trips directories). Both also remove empty clip/trip folders. Unfinished recordings are left on disk.
 
 ---
 
@@ -399,11 +425,12 @@ What each ingest call is allowed to write. Full column lists: [schema_design.md]
 | ----- | ----------------- | ----------------- | -------------- | --------------- | ----------------- | ------------------- | ----- |
 | `master_config` + config children | find-or-create by fingerprint | 400 if id missing | no | no | no | no | Seed id 1 reused when live JSON matches |
 | `classification_type`, `object_label` | `object_label` get-or-create by value | no | no | no | no | no | `classification_type` stays Alembic-only |
+| `flag_def`, `clip_flag` | no | no | no | no | no | no | Alembic `0006`/`0009`/`0011` seed; tag `clip_flag` in SQL. `0007`/`0008` hide non-`real_world`. Public `GET /clips` reads `flags`; Try-it-out shows Label Error for `error` |
 | `knn_feature` | yes (per snapshot) | no | no | no | no | no | Scoped to the session’s `knn_config` |
 | `driving_session` | no | yes | no | no | no | no | |
 | `operational_exception` | no | no | no | no | no | no | `POST /operational-exception` |
 | `event` | no | no | no | yes | no | no | One per call |
-| `clip` | no | no | no | yes (local flags + `file_size_bytes`) | no | `s3_key`, `s3_stored`, `file_size_bytes` | PUT during drive; `confirm-local-delete` sets `init_local_deleted` and clears `local_path` |
+| `clip` | no | no | no | yes (local flags + `file_size_bytes`) | no | `s3_key`, `s3_stored`, `file_size_bytes` | PUT during drive; `confirm-local-delete` sets `init_local_deleted` and clears `local_path`. `public_visible` is not an ingest field |
 | `classification`, `auto_classification`, `manual_classification` | no | no | no | yes | no | no | Manual optional |
 | `knn_parameter`, `approach_parameters`, `approach_fail_reason` | no | no | no | yes | no | no | Edge persist + ingest |
 | `event_trip_location` | no | no | no | optional | no | no | FK to primed `trip_segment` (row created when a trip segment opens) |

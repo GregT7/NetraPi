@@ -1,7 +1,7 @@
 # NetraPi Test Plan (Updated for Full MVS Coverage)
 
 ## 1. Purpose
-Verify that NetraPi satisfies the MVS through staged, repeatable tests across the edge device, local persistence, cloud storage, backend API, and deployment. Frontend and later evaluation UI tests are deferred until those layers exist.
+Verify that NetraPi satisfies the MVS through staged, repeatable tests across the edge device, local persistence, cloud storage, backend API, deployment, the public portfolio clip list/playback (Sprint 9), GitHub Actions CI/CD (TP-72), systemd manual start/stop (TP-73), and the 10-hour fixed-config collection with labels (TP-74). Live Field/Calibrated Accuracy is TP-71.
 
 ## 2. How to Use This Plan
 This document is ordered by **sprint section** in this file (Sprint 1–5, then D–E). Earlier tests should be executable before later layers exist. A separate `sprint.md` schedule file was removed; sprint goals live in these section headers until reintroduced.
@@ -16,10 +16,10 @@ Each test includes:
 ## 3. System Definitions
 - **Edge runtime**: Raspberry Pi 5, Coral USB TPU, camera, local scripts/services, local file storage, and local SQLite database
 - **Cloud storage**: private AWS S3 bucket used for full-session footage and event clips
-- **Backend API**: deployed cloud API that authenticates the edge device, issues temporary S3 upload URLs (presigned PUT), persists metadata to Postgres, and returns signed playback URLs
+- **Backend API**: deployed cloud API that authenticates the edge device, issues temporary S3 upload URLs (presigned PUT), persists metadata to Postgres, returns signed playback URLs for ingest, and mints short-lived public GET URLs for portfolio playback
 - **Database**: cloud-hosted PostgreSQL (via backend) storing structured metadata and S3 paths; local SQLite on the Pi for offline event metadata until an online upload completes
 - **Upload path**: when online, Pi authenticates to the backend → backend issues a short-lived S3 PUT URL and later writes Postgres metadata; Pi does not hold permanent AWS or Postgres credentials
-- **Frontend / UI**: deferred — portfolio tests will be added when frontend work starts
+- **Frontend / UI**: public Try-it-out clip list, signed playback mint, and live Field/Calibrated Accuracy (Sprint 9). GitHub Actions deploys the SPA to Vercel after unit/lint/build pass on `main` (TP-72)
 - **Ground-truth labeling**: manual review of collected footage to assign run-through, rolling stop, and complete stop categories for accuracy evaluation
 - **Event type**: one of **run-through**, **rolling stop**, or **complete stop** (model prediction or manual label)
 
@@ -650,29 +650,28 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - **`COMPLETE_STOP`** produces a clip **only** when `record_safe_events = true`; otherwise no clip.
   - Each saved clip is a playable MP4 with pre/post footage; buffers clear and `clip_active` is false after write.
 
-### TP-27: Audible feedback on unsafe stop-sign event
-- **Description**: Verifies the real edge pipeline emits audible feedback when a stubbed rolling-stop or run-through `DrivingEvent` is evaluated, within timing constraints (camera and EventManager mocked; real `Buzzer` only).
+### TP-27: Audible feedback on classified stop-sign event
+- **Description**: Verifies the real edge pipeline emits coded audible feedback when a stubbed complete-stop, rolling-stop, or run-through `DrivingEvent` is evaluated, within timing constraints (camera and EventManager mocked; real `Buzzer` only).
 - **Test level**: System
 - **Verification approach**: Demonstration + Test
 - **Reqs**: M-3.30, M-3.31
 - **Prerequisites**
   - TP-15 passed (buzzer tones validated on GPIO)
-  - Buzzer wired (BCM **18**); `buzzer.json` with `play_on.unsafe=true`
+  - Buzzer wired (BCM **18**); `buzzer.json` with `play_on.unsafe=true` and `play_on.safe=true`
   - Coral USB TPU plugged in — `build_pipeline` loads the edgetpu `.tflite` via `Detector.load()` even though EventManager is stubbed (`needs_detection=False`; no live inference)
   - No USB camera required (harness mocks the camera)
   - Test entry point: `src/tests/integration/tp_27/tp_27_stubbed_event_buzzer_integration.py`
 - **Steps**
   1. On the Pi (Coral attached), run `python src/tests/integration/tp_27/tp_27_stubbed_event_buzzer_integration.py` (builds real pipeline + real `Buzzer`; mocks camera; stubs `EventManager`).
-  2. Confirm an audible beep for stubbed **`ROLLING_STOP`**; note evaluate→beep latency printed by the harness.
-  3. Confirm an audible beep for stubbed **`RUN_THROUGH`**; note latency.
-  4. Confirm **no** beep for stubbed **`COMPLETE_STOP`** (default `play_on.safe=false`).
+  2. Confirm **two** audible pulses for stubbed **`ROLLING_STOP`**; note evaluate→beep latency printed by the harness.
+  3. Confirm **three** audible pulses for stubbed **`RUN_THROUGH`**; note latency.
+  4. Confirm **one** audible pulse for stubbed **`COMPLETE_STOP`** (`play_on.safe=true`).
 - **Pass criteria**
-  - Audible feedback is produced for **`ROLLING_STOP`** and **`RUN_THROUGH`**.
-  - Each unsafe beep occurs within **10 seconds** of the stubbed `evaluate`.
-  - No beep for **`COMPLETE_STOP`** under default `play_on`.
+  - Audible feedback is produced for **`COMPLETE_STOP`** (1), **`ROLLING_STOP`** (2), and **`RUN_THROUGH`** (3).
+  - Each classification beep sequence starts within **10 seconds** of the stubbed `evaluate`.
 
 ### TP-28: In-car E2E classify + beep + clip (edge pipeline)
-- **Description**: End-to-end in-vehicle soak on the **fully integrated edge pipeline** (not the AT-3.4 bench, not stubbed events): one complete stop, one rolling stop, and one run-through at stop signs. Confirms classification labels match operator intent, the buzzer fires for unsafe events only, and evidence clips are saved for unsafe events.
+- **Description**: End-to-end in-vehicle soak on the **fully integrated edge pipeline** (not the AT-3.4 bench, not stubbed events): one complete stop, one rolling stop, and one run-through at stop signs. Confirms classification labels match operator intent, the buzzer uses coded pulses (1/2/3) for each class, and evidence clips are saved for unsafe events.
 - **Test level**: System
 - **Verification approach**: Demonstration + Test
 - **Reqs**: M-3.13, M-3.20, M-3.30, M-3.31, M-4.12, M-4.20
@@ -686,12 +685,12 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   1. Mount and power the system in the vehicle; clips land under `clips_dir/tp_28/`.
   2. On the Pi, run `python src/tests/integration/tp_28/tp_28_e2e_classify_beep_clip_integration.py` (real Detector + EventManager + Buzzer + Recorder; no stubs / no CLI flags).
   3. For each of three fixed phases, focus the preview window and press **SPACE** to arm, then perform **complete stop**, **rolling stop**, and **run-through** in that order. Classifications before SPACE are ignored (no beep/clip).
-  4. Confirm console classification matches the intended maneuver; listen for beep on unsafe phases.
+  4. Confirm console classification matches the intended maneuver; listen for coded beeps (1 complete / 2 rolling / 3 run-through).
   5. Inspect saved clips under `clips_dir/tp_28/` after unsafe encounters.
 - **Pass criteria**
   - All three encounters complete without crash or camera/TPU stall.
   - Classification labels match operator intent for complete stop, rolling stop, and run-through.
-  - Buzzer activates for **rolling stop** and **run-through** within **10 seconds** of each unsafe event; **no** beep for the complete stop (`play_on.safe=false`).
+  - Buzzer activates within **10 seconds** of each classification: **1** pulse for complete stop, **2** for rolling stop, **3** for run-through (`play_on.safe=true`).
   - An evidence clip is saved for each unsafe event (rolling stop and run-through); no clip for the complete stop (`record_safe_events=false`).
   - Evidence: harness console log (classify / latency / clip paths), clips directory listing (or clip files).
 
@@ -869,7 +868,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 - **Verification approach**: Test
 - **Reqs**: M-7.11
 - **Prerequisites**
-  - Local SQLite schema and seed applied (Alembic `0001`–`0002`), including at least one `master_config` row.
+  - Local SQLite schema and seed applied (`alembic upgrade head`; seed is `0002`), including at least one `master_config` row.
   - FastAPI app runnable with uvicorn (Compose not required).
 - **Steps**
   1. Start FastAPI locally with uvicorn.
@@ -964,7 +963,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 - **Description**: Verifies the event-metadata schema is applied to Supabase Postgres from the running local backend.
 - **Test level**: Integration
 - **Verification approach**: Test + Inspection
-- **Reqs**: M-8.10, M-8.11
+- **Reqs**: M-8.10, M-8.11, M-8.14
 - **Prerequisites**
   - Schema / migration scripts defined under `src/main/db/migrations/`.
   - TP-39 passed.
@@ -1070,7 +1069,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - Metadata does not bypass the backend (no Pi→Postgres direct write).
 
 ### TP-46: Private object access via signed GET
-- **Description**: Ensures uploaded objects are not public and are reachable via backend-issued signed GET URLs.
+- **Description**: Ensures uploaded objects are not public and are reachable via backend-issued signed GET URLs. This test is the **authenticated ingest** mint (`POST /api/netrapi/s3-download-url`). Unauthenticated public portfolio mint is TP-64.
 - **Test level**: Integration
 - **Verification approach**: Test
 - **Reqs**: M-6.20, M-7.13
@@ -1145,7 +1144,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 
 *Tests: TP-50 to TP-56; AT-7.1, AT-7.2, AT-7.3*
 
-> **Focus:** Deploy the backend (Render), confirm API-key auth still holds on that host, then verify the already-built edge path against the deployed backend. E2E portion is verification only — no new edge/feature work. Do **not** require frontend UI; confirm cloud outcomes via Render API responses and local SQLite `s3_stored` / `s3_key` after `CloudIngest` confirm (optional live Postgres/S3 console check from a laptop). Deployed origin: [https://netrapi.onrender.com](https://netrapi.onrender.com) (override with `NETRAPI_API_URL` in `src/main/edge/.env`). Harnesses load **only** `src/main/edge/.env` — not `src/main/backend/.env` (Render already holds those secrets). Harnesses: `src/tests/integration/tp_50`–`tp_56`, plus Sprint 7 ad-hoc `at_7_1` / `at_7_2` / `at_7_3`. `GET /` is 404; liveness is `GET /health`.
+> **Focus:** Deploy the backend (Render), confirm API-key auth still holds on that host, then verify the already-built edge path against the deployed backend. E2E portion is verification only — no new edge/feature work. TP-50–56 and AT-7.1 / AT-7.2 do not require frontend UI; confirm those cloud outcomes via Render API responses and local SQLite `s3_stored` / `s3_key` after `CloudIngest` confirm (optional live Postgres/S3 console check from a laptop). Deployed origin: [https://netrapi.onrender.com](https://netrapi.onrender.com) (override with `NETRAPI_API_URL` in `src/main/edge/.env`). Harnesses load **only** `src/main/edge/.env` — not `src/main/backend/.env` (Render already holds those secrets). Harnesses: `src/tests/integration/tp_50`–`tp_56`, plus Sprint 7 ad-hoc `at_7_1` / `at_7_2`. AT-7.3 is a real drive of the edge app, not a harness, and it also plays each clip on production Try it out. `GET /` is 404; liveness is `GET /health`.
 
 ### TP-50: Backend Docker image build
 - **Description**: Verifies the backend Docker image builds and runs locally from the production Dockerfile.
@@ -1293,7 +1292,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - Render logs show the ingest POSTs (not only `/health` probes).
 
 ### AT-7.2: Camera + SPACE + stubbed events to deployed cloud
-- **Description**: Dry-run before live AT-7.3. Same three SPACE-armed phases as TP-28 / AT-7.3 (complete stop → rolling stop → run-through) with **real camera + preview**, but EventManager is **stubbed** so SPACE injects the intended event. Persist and upload still go through `RecordingManager` / `LocalStore` / `CloudIngest`.
+- **Description**: Dry-run with the same three stop types as TP-28 (complete stop → rolling stop → run-through), **real camera + preview**, and EventManager **stubbed** so SPACE injects the intended event. Persist and upload still go through `RecordingManager` / `LocalStore` / `CloudIngest`. AT-7.3 is a later real drive of the edge app, not this harness.
 - **Test level**: System
 - **Verification approach**: Demonstration + Test
 - **Reqs**: M-3.13, M-5.20, M-6.10, M-7.11, M-7.12, M-7.15
@@ -1305,36 +1304,37 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 - **Steps**
   1. On the Pi (parked / driveway is fine), run `python src/tests/integration/at_7_2/at_7_2_camera_stubbed_events_deployed_cloud.py`.
   2. Click preview for focus. For each phase, press **SPACE**; the stub fires complete stop, then rolling stop, then run-through.
-  3. Confirm beep + clip for unsafe phases only; complete stop has neither (metadata still persists).
+  3. Confirm coded beeps on all three phases (1/2/3) and clip + upload for unsafe phases only; complete stop has no clip (metadata still persists).
   4. Confirm three SQLite event rows (complete-stop + two unsafe); unsafe clips have `s3_stored` true.
 - **Pass criteria**
   - Preview runs; SPACE arms each phase; stub injects the intended event type.
-  - Beep + clip for rolling stop and run-through only (`play_on.safe=false`, `record_safe_events=false`).
+  - Coded beeps for all three phases (1 complete / 2 rolling / 3 run-through); clip for rolling stop and run-through only (`record_safe_events=false`).
   - Complete stop has **no** clip; event metadata **is** persisted (local + cloud JSON, no S3).
   - Rolling-stop and run-through rows exist in harness SQLite with `s3_stored` true and `s3_key` set.
 
 ### AT-7.3: In-car three-maneuver E2E to deployed cloud
-- **Description**: Full in-vehicle E2E on the **fully integrated** edge pipeline (real camera, Detector, EventManager, Buzzer, Recorder, LocalStore, CloudIngest): one complete stop, one rolling stop, and one run-through, then confirm unsafe events in SQLite, S3, Postgres, and Render logs. Same SPACE-armed phases as TP-28; cloud path is the production ingest, not a seed harness.
+- **Description**: Full in-vehicle E2E on the running edge app (real camera, Detector, EventManager, Buzzer, Recorder, LocalStore, CloudIngest): drive to three stop signs and perform one complete stop, one rolling stop, and one run-through. No integration harness. With `record_safe_events` on, all three stops write a clip and upload it. In AWS, confirm each object's clip number and that the footage is the stop that was driven. Record that check, with the SQLite and Supabase rows, in the same text file as the beep note, and play each clip's detailed-playback animation on the production site.
 - **Test level**: System
-- **Verification approach**: Demonstration + Test + Inspection
-- **Reqs**: M-3.13, M-3.20, M-3.30, M-3.31, M-5.20, M-6.10, M-7.11, M-7.12, M-7.15
+- **Verification approach**: Demonstration + Inspection
+- **Reqs**: M-3.13, M-3.20, M-3.30, M-3.31, M-5.20, M-6.10, M-7.11, M-7.12, M-7.15, M-9.22, M-9.25, M-9.26
 - **Prerequisites**
-  - AT-7.2 passed (camera + SPACE + stubbed-events dry-run through the real pipeline).
-  - TP-28 passed (in-car classify + beep + clip).
-  - TP-51 / TP-52 passed.
-  - Pi + camera + Coral + buzzer installed in the car; `src/main/edge/.env` pointed at Render.
-  - Test entry point: `src/tests/integration/at_7_3/at_7_3_incar_e2e_deployed_cloud.py`
+  - Pi, camera, Coral, and buzzer installed in the car. `src/main/edge/.env` pointed at Render. Buzzer produces the coded pulses (TP-15, TP-27, AT-3.1).
+  - `record_safe_events` on, so a complete stop is clipped too.
+  - AWS bucket provisioned and the upload/confirm path working (TP-32, TP-43, TP-47).
+  - Supabase project deployed with the cloud schema (TP-33, TP-40).
+  - Backend deployed on Render, configured, and API-key auth holding (TP-51, TP-52).
+  - Deployed-cloud integration passed (TP-50 through TP-56, AT-7.1, AT-7.2).
+  - Production frontend deployed with Try it out detailed playback (TP-66, TP-67 through TP-70).
 - **Steps**
-  1. Mount and power the system; clips land under `clips_dir/at_7_3/`. Local SQLite is the Pi file (`src/main/db/netrapi.db`).
-  2. On the Pi, run `python src/tests/integration/at_7_3/at_7_3_incar_e2e_deployed_cloud.py`.
-  3. For each phase, focus preview and press **SPACE**, then perform **complete stop**, **rolling stop**, and **run-through** in that order. Classifications before SPACE are ignored.
-  4. Confirm console labels, beep on unsafe only, clips for unsafe only.
-  5. Confirm three SQLite event rows; unsafe clips have `s3_stored` true. Inspect Postgres + S3 with the README `python -c` commands; check Render logs.
+  1. Set up the Pi system in the car and start the normal edge app (`sudo systemctl start netrapi-edge`, or `python main.py` from `src/main/edge`). Confirm the boot health checks pass.
+  2. Drive to three stop signs. Perform a complete stop, a rolling stop, and a run-through. The live app records and uploads each clip.
+  3. Open each object in AWS. Confirm the clip number and that the footage matches the stop that was driven. In one text file, state whether the coded beeps (1/2/3) worked, and record that all three rows exist in Pi SQLite and Supabase with `s3_stored` true and a matching `s3_key`, and that those opened objects are the matching clip numbers with the matching footage. Audio does not have to be in the video.
+  4. On the production site, open each clip in Try it out detailed playback and confirm the animation plays with the video.
 - **Pass criteria**
-  - All three encounters complete without crash.
-  - Classification matches operator intent; beep + clip for rolling stop and run-through only (`play_on.safe=false`, `record_safe_events=false`).
-  - Complete stop has **no** clip; event metadata **is** persisted (local + cloud JSON, no S3).
-  - Rolling-stop and run-through rows exist in Pi SQLite and Postgres with matching `s3_key`; S3 objects exist; Render logs show ingest POSTs for those events.
+  - A video shows the pipeline classifying complete stop, rolling stop, and run-through, and the three clips uploading to AWS.
+  - One text file, in the operator's words, states whether the coded beeps (1 complete / 2 rolling / 3 run-through) worked, and records that all three rows exist in Pi SQLite and Supabase with `s3_stored` true and a matching `s3_key`, and that each object opened in AWS is that clip number and the footage matches the stop that was driven.
+  - All three phases produce a clip, including the complete stop (`record_safe_events` on).
+  - On production Try it out, each clip plays in detailed playback and the animation runs with the video.
 
 ---
 
@@ -1342,7 +1342,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 
 *Tests: TP-57 to TP-62*
 
-> **Focus:** Synchronous edge boot health before capture; cheap `GET /health` vs authenticated `GET /api/netrapi/ready`; one-way online/offline; Render keep-alive; `--drain-trips {clips,trips,both}` and optional `--delete-after-drain {clips,trips,both}` after offline drives. Unit: `src/tests/unit/edge/netrapi/test_boot_health.py`, `src/tests/unit/backend/app/routes/test_ready.py`, drain/delete in `test_main.py` / `test_local_cleanup.py`. Integration: `src/tests/integration/tp_57`–`tp_62`.
+> **Focus:** Synchronous edge boot health before capture; cheap `GET /health` vs authenticated `GET /api/netrapi/ready`; one-way online/offline; Render keep-alive; `--drain {clips,trips,both}` and optional `--drain … --delete-uploaded` after offline drives. Unit: `src/tests/unit/edge/netrapi/test_boot_health.py`, `src/tests/unit/backend/app/routes/test_ready.py`, drain/delete in `test_main.py` / `test_local_cleanup.py`. Integration: `src/tests/integration/tp_57`–`tp_62`.
 
 ### TP-57: TPU smoke abort
 - **Description**: Verifies a failed Coral TFLite dummy invoke aborts `main.py` before capture.
@@ -1407,25 +1407,25 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - After three failures, `cloud_ingest` is None, keep-alive stops, capture continues, mode does not return to online.
 
 ### TP-61: Drain clips, trips, or both
-- **Description**: Verifies `--drain-trips` requires `clips`, `trips`, or `both`, wakes Render via `/health`, uploads the selected pending media, and may `--delete-after-drain {clips,trips,both}` after a successful drain.
+- **Description**: Verifies `--drain` requires `clips`, `trips`, or `both`, wakes Render via `/health`, uploads the selected pending media, and may `--delete-uploaded` after a successful drain.
 - **Test level**: Integration
 - **Verification approach**: Test
 - **Reqs**: M-6.10, M-6.11
 - **Prerequisites**
   - Drain target argument implemented.
 - **Steps**
-  1. Parse `--drain-trips` without a target (error).
+  1. Parse `--drain` without a target (error).
   2. `clips` drains pending event JSON + clip PUT.
   3. `trips` drains trip segments.
   4. `both` does clips then trips.
-  5. `--delete-after-drain` without `--drain-trips` (error).
-  6. After a successful drain, `--delete-after-drain clips|trips|both` unlinks only that local media already in S3.
+  5. `--drain` with `--delete-all` (error).
+  6. After a successful drain, `--delete-uploaded` unlinks local media already in S3.
   7. Run `src/tests/integration/tp_61`.
 - **Pass criteria**
   - Capture loop is not started.
   - Counts print to stdout.
   - `/health` is polled before upload.
-  - Delete runs only after a successful drain and honors clips/trips/both.
+  - Delete runs only after a successful drain when `--delete-uploaded` is set.
 
 ### TP-62: Health settings snapshot
 - **Description**: Verifies `health.json` is loaded at runtime and snapshotted as `health_config` (Alembic 0004), included in the master-config fingerprint.
@@ -1435,7 +1435,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 - **Prerequisites**
   - Alembic 0004 and snapshot wiring.
 - **Steps**
-  1. Upgrade to head; seed id 1 has a `health_config` row.
+  1. Upgrade to head; the `edge-json` seed has a `health_config` row.
   2. Fingerprint live JSON including `health.json`.
   3. Change a health timeout and confirm a new snapshot is inserted (`src/tests/integration/tp_62`).
 - **Pass criteria**
@@ -1445,13 +1445,263 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 
 ---
 
+# Sprint 9 — Public portfolio clip list and playback
+
+*Tests: TP-63 to TP-66; flags + live Results in TP-71*
+
+> **Focus:** Unauthenticated public clip list and short-lived signed GET mint for Try-it-out. Design: [frontend_playback.md](../diagrams/frontend_playback.md). Unit: `src/tests/unit/backend/app/routes/test_public_clip.py`, `src/tests/unit/frontend/src/TryItOut.test.tsx`. Ingest signed GET remains TP-46. Live Field/Calibrated Results: TP-71.
+
+### TP-63: Public confirmed-clip list
+- **Description**: Verifies `GET /api/public/clips` returns all confirmed, publicly visible S3 clips without an API key, newest event first, without a newest-N cap, and leaves ingest routes keyed.
+- **Test level**: Integration
+- **Verification approach**: Test
+- **Reqs**: M-7.14, M-7.16, M-8.14, M-9.23, M-9.24, M-9.27
+- **Prerequisites**
+  - Public clip list route implemented.
+  - At least one confirmed clip (or unit fixtures).
+- **Steps**
+  1. `GET /api/public/clips` with no `X-API-Key`.
+  2. Confirm only `s3_stored` and `public_visible` rows appear; timestamps are newest-first; Label is the manual classification from the database (or `-` when none); each row includes `driving_session_id` and `flags` (`flag_def.value` list, empty when untagged).
+  3. Confirm a stored clip with `public_visible = false` is omitted, and minting that `clip_id` returns 404.
+  4. Confirm more than 50 matching clips are all returned (unit: 51 confirmed visible rows; oldest still present).
+  5. Call an ingest route (`POST /api/netrapi/s3-download-url` or similar) without a key (401).
+- **Pass criteria**
+  - List succeeds without an API key.
+  - Unconfirmed and non-visible clips are omitted; order is descending event time.
+  - The list is not truncated to the newest 50 (or any newest-N cap).
+  - Label is `classification.kind = 'manual'` (display name), or `-` when that row is missing.
+  - `flags` is a list of `flag_def.value` strings for that clip.
+  - Hidden-clip mint is 404.
+  - Ingest routes still 401 without the device key.
+  - Unit coverage in `test_public_clip.py`.
+
+### TP-64: Public mint vs ingest mint
+- **Description**: Verifies the public mint issues a 2-minute GET and does not use the ingest API key. Keyed Pi ingest mint remains TP-46.
+- **Test level**: Integration
+- **Verification approach**: Test
+- **Reqs**: M-7.13, M-7.16, M-7.17, M-9.22
+- **Prerequisites**
+  - Public mint implemented.
+  - A confirmed clip exists (or unit fixtures).
+- **Steps**
+  1. `POST /api/public/clip-download-url` with `{ clip_id }` and no API key.
+  2. Confirm `expires_in` is 120 seconds; unconfirmed clip returns 400.
+  3. `POST /api/netrapi/s3-download-url` without a key (401).
+- **Pass criteria**
+  - Public `expires_in` is 120.
+  - Unconfirmed object returns 400; missing clip 404.
+  - Ingest download is 401 without the key.
+  - Unit coverage in `test_public_clip.py`.
+
+### TP-65: Public mint limits
+- **Description**: Verifies the public mint rejects a 21st live GET signature and an 11th mint from the same IP in 60 seconds.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-7.18
+- **Prerequisites**
+  - Public mint limits implemented (`app/public_limits.py`).
+- **Steps**
+  1. Issue live public URLs until the global cap (20, or a lowered unit cap).
+  2. Issue one more (429).
+  3. Issue more than 10 mint requests from one IP in 60 seconds (429).
+- **Pass criteria**
+  - 21st concurrent live URL → 429.
+  - 11th mint per IP per 60 seconds → 429.
+  - Unit coverage in `test_public_clip.py`.
+
+### TP-66: Try it out browse and play
+- **Description**: Verifies the Try-it-out table loads confirmed clips from the API (no dummy rows), shows Field (Unrelated included in the labeled set) / False Positives (Unrelated over Field pool) / Errors (error-tagged over listed real-world clips) / Calibrated accuracy with clip counts, Total Trip Time from confirmed trip segments, and that selecting a row sets the video `src` to a minted GET URL.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-7.14, M-9.21, M-9.22, M-9.23, M-9.24, M-9.25, M-9.26, M-9.27, M-9.28
+- **Prerequisites**
+  - Try-it-out wired to `GET /api/public/clips` and `POST /api/public/clip-download-url`.
+- **Steps**
+  1. Load the portfolio; table reflects API rows or an honest empty/error state (no stub `clip-12`). Unlabeled clips show `-` with the same table styling as labeled rows (no sky highlight). Session column shows `driving_session_id`.
+  2. Confirm Field Accuracy (Unrelated included in the labeled set), False Positives (Unrelated count / Field pool), Errors (error-tagged count / listed clips), Calibrated Accuracy with correct/total clip counts, Total Trip Time in hours, plus a Clips Pending Labels count.
+  3. Confirm the table is real-world clips only (no filter chips) and the Scenario column tags `in_operating_envelope` as Calibrated.
+  4. Click a clip row; video `src` becomes the minted GET URL.
+  5. Confirm **Detailed Analysis** is checked by default (Style A: no native scrub bar; play overlay).
+  6. Uncheck **Detailed Analysis**; native controls appear and the same video `src` is kept (no second mint).
+- **Pass criteria**
+  - No dummy table rows.
+  - Unlabeled clips (no manual classification) show `-` with no special highlight.
+  - Accuracy shows Field (Unrelated in the labeled set), False Positives (Unrelated / Field pool), Errors (error-tagged / listed clips), Calibrated counts, Total Trip Time, plus Clips Pending Labels.
+  - Table is real-world only; Scenario tags ideal-envelope clips; Field, False Positives, Errors, and Calibrated Accuracy include clip counts.
+  - Session column is present.
+  - Click sets video `src` to the minted GET.
+  - Style A is the default; toggling to Style B does not remint.
+  - Unit coverage in `TryItOut.test.tsx`.
+
+---
+
+# Sprint 10 — Clip telemetry sidecars and detailed playback
+
+*Tests: TP-67 to TP-70*
+
+> **Focus:** Persist area/motion/transition series as JSON next to each event clip (local directory + S3 prefix `.../clips/clip-{id}/`). Public mint still spends one live GET slot for the MP4 and inlines sidecar JSON. Unit: `test_playback_json.py`, `test_s3.py`, `test_s3_upload.py`, `test_public_clip.py`, `test_cloud_ingest.py`, `TryItOut.test.tsx`.
+
+### TP-67: Local clip directory with playback JSON
+- **Description**: Verifies an evaluated event writes `clip.mp4`, `areas.json`, `motion.json`, and `transitions.json` in one local clip directory, with clip-relative timestamps.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-6.12
+- **Prerequisites**
+  - `EventManager` snapshots playback series; `Recorder` writes `clip_{n}_{stamp}/clip.mp4`.
+- **Steps**
+  1. Evaluate a latched event; confirm `playback_series` is present.
+  2. Write a clip; confirm the MP4 sits in a per-clip directory.
+  3. Confirm `areas.json` / `motion.json` use `t0_s` relative to clip start.
+  4. Confirm `transitions.json` lists Monitoring → SampleMotion → classification state at those times.
+- **Pass criteria**
+  - Local layout is `clip_{n}_{stamp}/clip.mp4` plus the three JSON files.
+  - Unit coverage in `test_event_manager.py`, `test_recorder.py`, `test_playback_json.py`.
+
+### TP-68: Clip upload URL issues four objects
+- **Description**: Verifies `POST /api/netrapi/s3-upload-url` for a clip returns the video key `.../clips/clip-{id}/clip.mp4` plus presigned PUTs for `areas.json`, `motion.json`, and `transitions.json`.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-6.12, M-7.15, M-8.13
+- **Prerequisites**
+  - Directory clip keys implemented in `s3.py`.
+- **Steps**
+  1. Issue upload URLs for a primed clip.
+  2. Confirm `object_key` is `.../clip-10/clip.mp4` and `objects` has four entries.
+  3. Confirm a second call returns the same video key.
+- **Pass criteria**
+  - Trip keys stay `{kind}-{id}.mp4`.
+  - Unit coverage in `test_s3.py` and `test_s3_upload.py`.
+
+### TP-69: Confirm requires video and sidecar objects
+- **Description**: Verifies `confirm-s3-upload` HEADs `clip.mp4`, `areas.json`, `motion.json`, and `transitions.json` before setting `s3_stored`.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-6.12, M-8.11, M-8.13
+- **Prerequisites**
+  - Sidecar HEAD implemented on confirm.
+- **Steps**
+  1. Confirm when all four objects exist (`s3_stored` true; `s3_key` is the video key).
+  2. Confirm when the video exists but a sidecar is missing (400).
+- **Pass criteria**
+  - Missing sidecar → 400.
+  - Edge ingest PUTs four local files (`test_cloud_ingest.py`).
+  - Unit coverage in `test_s3_upload.py`.
+
+### TP-70: Public mint inlines sidecar JSON
+- **Description**: Verifies the public mint returns `areas`, `motion`, and `transitions` JSON from S3 without spending extra live URL slots. Legacy flat `clip-{id}.mp4` keys still mint video with sidecar fields null.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-7.13, M-7.18, M-8.13, M-9.26
+- **Prerequisites**
+  - Public mint reads sidecar objects via `get_object_json`.
+- **Steps**
+  1. Mint a directory-key clip; response includes `areas`/`motion`/`transitions` (or null if missing).
+  2. Confirm `live_urls` increases by 1 (video GET only).
+- **Pass criteria**
+  - Sidecar JSON is not a second public signature.
+  - Unit coverage in `test_public_clip.py`.
+
+### TP-71: Clip flags and live Results accuracy
+- **Description**: Verifies `flag_def` / `clip_flag` exist (including `testing`), public clip rows include `flags`, Try-it-out lists real-world clips with Field/Calibrated Accuracy and an ideal-scenario tag, and Overview Results shows live Field vs Calibrated Accuracy with per-class clip counts (hardcoded LOO grid remains). Clips without `real_world` are not public_visible. Clips tagged `error` stay listed with Label Error and are excluded from accuracy.
+- **Test level**: Unit
+- **Verification approach**: Test
+- **Reqs**: M-8.14, M-9.21, M-9.27, M-9.28, M-9.50, M-9.53
+- **Prerequisites**
+  - Alembic 0011 applied.
+  - Public list returns `flags`.
+- **Steps**
+  1. Confirm `flag_def` seed rows (`in_operating_envelope`, `real_world`, `synthetic`, `error`, `testing`) and `clip_flag` unique `(clip_id, flag_def_id)` (TP-40 inspects tables).
+  2. Tag a clip; `GET /api/public/clips` includes those `flag_def.value`s.
+  3. Confirm clips without `real_world` (including `synthetic`, `testing`, and untagged) are `public_visible = false` after 0008, error-tagged real-world clips stay `public_visible` after 0009, and `testing` is seeded after 0011 (`test_migrations.py`).
+  4. In Try-it-out, confirm no filter chips; synthetic rows are omitted; error rows show Label Error; Scenario shows Calibrated for `in_operating_envelope`; Field, Calibrated, False Positives, Errors, and Total Trip Time lines include counts (`TryItOut.test.tsx`).
+  5. In Results, confirm hardcoded LOO percents with counts and live Field / Calibrated blocks; Field Accuracy ignores synthetic and error and includes Unrelated in the labeled set (`App.test.tsx`, `clipAccuracy.test.ts`).
+- **Pass criteria**
+  - Untagged clips return `flags: []`.
+  - Field Accuracy excludes `synthetic` and `error` and includes Unrelated false positives in the labeled set. Calibrated Accuracy uses `in_operating_envelope` and the same labeled set rules. Error-tagged real-world clips remain in the table with Label Error. Errors is error-tagged count over listed real-world clips.
+  - Unit coverage in `test_public_clip.py`, `test_migrations.py`, `TryItOut.test.tsx`, `App.test.tsx`.
+
+---
+
+# Sprint 11 — GitHub Actions CI/CD
+
+*Tests: TP-72*
+
+> **Focus:** Lint, unit tests, and build on every PR/push; deploy Render + Vercel on `main` only when those jobs pass; treat the pipeline as failed unless post-deploy health curls succeed. Workflow: `.github/workflows/ci.yml`. Skip Pi integration, Coral, Compose, and `src/tests/integration`.
+
+### TP-72: GitHub Actions lint, unit tests, and gated deploy
+- **Description**: Verifies GitHub Actions runs frontend oxlint / vitest / build and `pytest src/tests/unit` on repository updates, deploys backend and frontend only after those jobs pass on `main`, and fails the workflow unless post-deploy health checks succeed.
+- **Test level**: Integration
+- **Verification approach**: Test
+- **Reqs**: M-10.20, M-10.21, M-10.22, M-10.23
+- **Prerequisites**
+  - `.github/workflows/ci.yml` exists.
+  - GitHub Actions secrets: `RENDER_DEPLOY_HOOK_URL`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`.
+  - Render and Vercel Git auto-deploy are off.
+- **Steps**
+  1. Open a pull request (or push a branch) and confirm the `frontend` and `python` jobs run.
+  2. Merge to `main` with both jobs green; confirm the `deploy` job runs.
+  3. Confirm `GET https://netrapi.onrender.com/health` returns 200 with `status: ok`.
+  4. Confirm `GET https://netrapi.onrender.com/api/public/clips` returns 200.
+  5. Confirm `GET https://netrapi.vercel.app/` returns 200.
+- **Pass criteria**
+  - CI jobs run on repository updates (lint + unit tests + frontend build).
+  - Deploy on `main` happens only after those jobs pass.
+  - A failed health curl fails the workflow.
+  - Evidence: GitHub Actions run screenshot (green `frontend`, `python`, and `deploy` on `main`).
+
+---
+
+# Sprint 12 — systemd runtime and 10-hour collection
+
+*Tests: TP-73 to TP-74*
+
+> **Focus:** Close the remaining MVS gaps that units and CI cannot prove: the edge process as a **manual** systemd service (not enabled on boot), then a **field** 10-hour collection with frozen config, trip+clip upload, and ground-truth labels. No new `src/tests/integration` harnesses. Drain mechanics stay TP-61. Frontend overview / GitHub / accuracy stay on Vitest (TP-66 / TP-71). Offline boot stays TP-58.
+
+### TP-73: systemd manual start and stop
+- **Description**: Verifies the edge capture process starts and stops as `netrapi-edge.service` on the Raspberry Pi and does not start automatically on boot.
+- **Test level**: System
+- **Verification approach**: Demonstration
+- **Reqs**: M-10.10
+- **Prerequisites**
+  - Unit file `src/main/edge/netrapi-edge.service` installed (`sudo cp` to `/etc/systemd/system/` and `daemon-reload` if not already).
+  - Do **not** `systemctl enable netrapi-edge`.
+- **Steps**
+  1. `sudo systemctl start netrapi-edge`.
+  2. `journalctl -u netrapi-edge -f` and confirm the boot health checks pass.
+  3. Wave at the camera and confirm capture is running.
+  4. `sudo systemctl status netrapi-edge` and confirm the service is active.
+  5. `sudo systemctl stop netrapi-edge`.
+  6. `sudo systemctl status netrapi-edge` again and confirm the service is inactive.
+- **Pass criteria**
+  - One video shows, in order: `systemctl start`; `journalctl -u netrapi-edge -f` with the health checks passing; a wave in front of the camera while capture is running; `sudo systemctl status netrapi-edge` active after start; the stop command; `sudo systemctl status netrapi-edge` inactive after stop.
+  - Evidence: that video. Unit file remains `src/main/edge/netrapi-edge.service`. Do not `systemctl enable` the unit.
+
+### TP-74: 10-hour fixed-config collection and labels
+- **Description**: Verifies at least 10 hours of driving footage after the edge system is operational, with a frozen ML model and config, full-session trips and event clips uploaded to S3, and manual ground-truth labels used for accuracy evaluation.
+- **Test level**: Acceptance
+- **Verification approach**: Inspection + Demonstration
+- **Reqs**: M-4.10, M-4.11, M-4.12, M-4.21, M-4.30, M-4.31
+- **Prerequisites**
+  - Edge operational (systemd or equivalent start; TP-73 may be used).
+  - Trip recording enabled; drain implemented (TP-61).
+  - Do not change detector, kNN joblibs, or `src/main/edge/config` JSON for the collection window.
+- **Steps**
+  1. Record driving until `driving_session` / trip-segment duration sums to **≥10 hours**.
+  2. Confirm config and models were not changed during that window (same fingerprint / files).
+  3. Run `--drain both` (or `clips` then `trips`) per TP-61 so full-session MP4s and event clips are in S3.
+  4. Confirm event clips and metadata belong to those same sessions (alongside trips).
+  5. Manually assign ground-truth categories (run-through, rolling stop, complete stop, unrelated as needed).
+  6. Confirm Field / Calibrated Accuracy on the site is computed from that labeled set (TP-71).
+- **Pass criteria**
+  - ≥10 hours of footage with a fixed model and configuration.
+  - Full-session trips in private S3; event clips retained with that footage.
+  - Manual labels exist and support the evaluation metrics on the frontend.
+  - Evidence: session/trip duration totals, S3 keys, and labeled public clips — not a pytest harness.
+
+---
+
 ## 8. Coverage Notes
-This plan currently covers through **Sprint 8** (edge boot health + online/offline + drain catch-up, plus Sprint 7 cloud E2E). Deferred for later test generation:
-- frontend / portfolio UI tests
-- full CI/CD matrix beyond backend deploy health
-- 10-hour collection and model-evaluation publication tests
-- dedicated edge managed-service (systemd) verification for M-10.10
-- dedicated offline capture/detection verification for M-5.10
+This plan currently covers through **Sprint 12** (systemd TP-73; 10-hour collection and labels TP-74). Sprint 9 frontend TPs are the public list/play/accuracy units (hover cards stay unit-only, not a TP). M-5.10 is TP-58 (plus `test_boot_health.py`); there is no second offline-drive TP.
 
 Covered now:
 - constraints and edge bring-up (earlier sprints)
@@ -1461,7 +1711,11 @@ Covered now:
 - backend deployment and deployed API-key authentication
 - edge ↔ deployed backend E2E (no frontend; verification only)
 - Sprint 7 harnesses under `src/tests/integration/tp_50`–`tp_56` against https://netrapi.onrender.com
-- Sprint 7 ad-hoc: mocked pipeline (AT-7.1), camera + SPACE + stubbed events (AT-7.2), in-car live three-maneuver cloud E2E (AT-7.3)
-- Sprint 8: boot health, `/ready`, keep-alive→offline, `--drain-trips clips|trips|both` + `--delete-after-drain`, `health_config` snapshot (`src/tests/integration/tp_57`–`tp_62`)
+- Sprint 7 ad-hoc: mocked pipeline (AT-7.1), camera + SPACE + stubbed events (AT-7.2), in-car three-stop drive of the edge app (AT-7.3, no harness)
+- Sprint 8: boot health, `/ready`, keep-alive→offline, `--drain clips|trips|both` + `--delete-uploaded`, `health_config` snapshot (`src/tests/integration/tp_57`–`tp_62`)
+- Sprint 9: public clip list + 2-minute mint, 20 live URLs, 10/min/IP, real-world Try-it-out list with Field/Calibrated Accuracy, live Field/Calibrated Results (`test_public_clip.py`, `TryItOut.test.tsx`, `App.test.tsx`)
+- Sprint 10: per-clip S3 directory (`clip.mp4` + `areas.json` + `motion.json` + `transitions.json`), public mint inlines sidecar JSON, Try-it-out detailed/simple toggle (`test_playback_json.py`, `test_s3_upload.py`, `TryItOut.test.tsx`)
+- Sprint 11: GitHub Actions lint + unit tests + frontend build on every PR/push; Render hook + Vercel CLI deploy on `main` only after those jobs pass; pipeline health curls (`/health`, `/api/public/clips`, Vercel homepage)
+- Sprint 12: systemd manual start/stop not on boot (TP-73); ≥10 hours fixed-config driving, `--drain both`, labels for Field/Calibrated Accuracy (TP-74)
 
-**TP range:** TP-01 through TP-62. **Ad-hoc:** AT-7.1, AT-7.2, AT-7.3 (Sprint 7).
+**TP range:** TP-01 through TP-74. **Ad-hoc:** AT-7.1, AT-7.2, AT-7.3 (Sprint 7).
