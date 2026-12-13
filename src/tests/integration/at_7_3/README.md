@@ -30,6 +30,34 @@ and AWS. Each row has `s3_stored` true and an `s3_key`. Open each object in
 the AWS console, and confirm the clip number and that the footage matches the
 stop that was driven.
 
+### Pi SQLite
+
+On the Pi, `s3_stored` and `public_visible` print as `1` or `0`.
+
+```bash
+sqlite3 -header -csv ~/Desktop/NetraPi/src/main/db/netrapi.db "
+SELECT
+  clip.id AS clip_id,
+  clip.s3_stored,
+  clip.s3_key,
+  clip.public_visible,
+  auto_type.value AS auto_label,
+  manual_type.value AS manual_label
+FROM clip
+JOIN event ON event.id = clip.event_id
+LEFT JOIN classification AS auto_c
+  ON auto_c.event_id = event.id AND auto_c.kind = 'auto'
+LEFT JOIN classification_type AS auto_type
+  ON auto_type.id = auto_c.classification_type_id
+LEFT JOIN classification AS man_c
+  ON man_c.event_id = event.id AND man_c.kind = 'manual'
+LEFT JOIN classification_type AS manual_type
+  ON manual_type.id = man_c.classification_type_id
+WHERE clip.id IN (184, 185, 186)
+ORDER BY clip.id;
+"
+```
+
 `at_7_3_evidence.txt` is that note. It covers both of these:
 
 - Whether the coded beeps worked (1 complete / 2 rolling / 3 run-through). The drive video does not need audio.
