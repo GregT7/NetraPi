@@ -125,4 +125,4 @@ https://dashboard.render.com → `netrapi` → Logs:
 
 1. **AT-7.1** — mocked camera + stubbed event (no preview)
 2. **AT-7.2** — this test (camera + preview + SPACE + stubbed events)
-3. **AT-7.3** — live classify in car (real EventManager)
+3. **AT-7.3** — real drive of the edge app (not this harness)

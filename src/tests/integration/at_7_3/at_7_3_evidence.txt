@@ -1,0 +1,11 @@
+AT-7.3 in-car three-stop drive.
+
+All three coded buzzes worked.
+
+- Clip 185, complete stop: 1 beep.
+- Clip 186, rolling stop: 2 beeps.
+- Clip 184, run-through: 3 beeps.
+
+Clip 187 is not part of this drive.
+
+I checked these three clips in Pi SQLite (src/main/db/netrapi.db), in Supabase, and in AWS. Each row has s3_stored set and an s3_key, and the s3_key matches the object I opened in AWS. The clip number on each object matches, and the footage is the stop I drove.

@@ -1144,7 +1144,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
 
 *Tests: TP-50 to TP-56; AT-7.1, AT-7.2, AT-7.3*
 
-> **Focus:** Deploy the backend (Render), confirm API-key auth still holds on that host, then verify the already-built edge path against the deployed backend. E2E portion is verification only — no new edge/feature work. Do **not** require frontend UI; confirm cloud outcomes via Render API responses and local SQLite `s3_stored` / `s3_key` after `CloudIngest` confirm (optional live Postgres/S3 console check from a laptop). Deployed origin: [https://netrapi.onrender.com](https://netrapi.onrender.com) (override with `NETRAPI_API_URL` in `src/main/edge/.env`). Harnesses load **only** `src/main/edge/.env` — not `src/main/backend/.env` (Render already holds those secrets). Harnesses: `src/tests/integration/tp_50`–`tp_56`, plus Sprint 7 ad-hoc `at_7_1` / `at_7_2` / `at_7_3`. `GET /` is 404; liveness is `GET /health`.
+> **Focus:** Deploy the backend (Render), confirm API-key auth still holds on that host, then verify the already-built edge path against the deployed backend. E2E portion is verification only — no new edge/feature work. TP-50–56 and AT-7.1 / AT-7.2 do not require frontend UI; confirm those cloud outcomes via Render API responses and local SQLite `s3_stored` / `s3_key` after `CloudIngest` confirm (optional live Postgres/S3 console check from a laptop). Deployed origin: [https://netrapi.onrender.com](https://netrapi.onrender.com) (override with `NETRAPI_API_URL` in `src/main/edge/.env`). Harnesses load **only** `src/main/edge/.env` — not `src/main/backend/.env` (Render already holds those secrets). Harnesses: `src/tests/integration/tp_50`–`tp_56`, plus Sprint 7 ad-hoc `at_7_1` / `at_7_2`. AT-7.3 is a real drive of the edge app, not a harness, and it also plays each clip on production Try it out. `GET /` is 404; liveness is `GET /health`.
 
 ### TP-50: Backend Docker image build
 - **Description**: Verifies the backend Docker image builds and runs locally from the production Dockerfile.
@@ -1292,7 +1292,7 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - Render logs show the ingest POSTs (not only `/health` probes).
 
 ### AT-7.2: Camera + SPACE + stubbed events to deployed cloud
-- **Description**: Dry-run before live AT-7.3. Same three SPACE-armed phases as TP-28 / AT-7.3 (complete stop → rolling stop → run-through) with **real camera + preview**, but EventManager is **stubbed** so SPACE injects the intended event. Persist and upload still go through `RecordingManager` / `LocalStore` / `CloudIngest`.
+- **Description**: Dry-run with the same three stop types as TP-28 (complete stop → rolling stop → run-through), **real camera + preview**, and EventManager **stubbed** so SPACE injects the intended event. Persist and upload still go through `RecordingManager` / `LocalStore` / `CloudIngest`. AT-7.3 is a later real drive of the edge app, not this harness.
 - **Test level**: System
 - **Verification approach**: Demonstration + Test
 - **Reqs**: M-3.13, M-5.20, M-6.10, M-7.11, M-7.12, M-7.15
@@ -1313,27 +1313,28 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - Rolling-stop and run-through rows exist in harness SQLite with `s3_stored` true and `s3_key` set.
 
 ### AT-7.3: In-car three-maneuver E2E to deployed cloud
-- **Description**: Full in-vehicle E2E on the **fully integrated** edge pipeline (real camera, Detector, EventManager, Buzzer, Recorder, LocalStore, CloudIngest): one complete stop, one rolling stop, and one run-through, then confirm unsafe events in SQLite, S3, Postgres, and Render logs. Same SPACE-armed phases as TP-28; cloud path is the production ingest, not a seed harness.
+- **Description**: Full in-vehicle E2E on the running edge app (real camera, Detector, EventManager, Buzzer, Recorder, LocalStore, CloudIngest): drive to three stop signs and perform one complete stop, one rolling stop, and one run-through. No integration harness. With `record_safe_events` on, all three stops write a clip and upload it. In AWS, confirm each object's clip number and that the footage is the stop that was driven. Record that check, with the SQLite and Supabase rows, in the same text file as the beep note, and play each clip's detailed-playback animation on the production site.
 - **Test level**: System
-- **Verification approach**: Demonstration + Test + Inspection
-- **Reqs**: M-3.13, M-3.20, M-3.30, M-3.31, M-5.20, M-6.10, M-7.11, M-7.12, M-7.15
+- **Verification approach**: Demonstration + Inspection
+- **Reqs**: M-3.13, M-3.20, M-3.30, M-3.31, M-5.20, M-6.10, M-7.11, M-7.12, M-7.15, M-9.22, M-9.25, M-9.26
 - **Prerequisites**
-  - AT-7.2 passed (camera + SPACE + stubbed-events dry-run through the real pipeline).
-  - TP-28 passed (in-car classify + beep + clip).
-  - TP-51 / TP-52 passed.
-  - Pi + camera + Coral + buzzer installed in the car; `src/main/edge/.env` pointed at Render.
-  - Test entry point: `src/tests/integration/at_7_3/at_7_3_incar_e2e_deployed_cloud.py`
+  - Pi, camera, Coral, and buzzer installed in the car. `src/main/edge/.env` pointed at Render. Buzzer produces the coded pulses (TP-15, TP-27, AT-3.1).
+  - `record_safe_events` on, so a complete stop is clipped too.
+  - AWS bucket provisioned and the upload/confirm path working (TP-32, TP-43, TP-47).
+  - Supabase project deployed with the cloud schema (TP-33, TP-40).
+  - Backend deployed on Render, configured, and API-key auth holding (TP-51, TP-52).
+  - Deployed-cloud integration passed (TP-50 through TP-56, AT-7.1, AT-7.2).
+  - Production frontend deployed with Try it out detailed playback (TP-66, TP-67 through TP-70).
 - **Steps**
-  1. Mount and power the system; clips land under `clips_dir/at_7_3/`. Local SQLite is the Pi file (`src/main/db/netrapi.db`).
-  2. On the Pi, run `python src/tests/integration/at_7_3/at_7_3_incar_e2e_deployed_cloud.py`.
-  3. For each phase, focus preview and press **SPACE**, then perform **complete stop**, **rolling stop**, and **run-through** in that order. Classifications before SPACE are ignored.
-  4. Confirm console labels, coded beeps (1/2/3), clips for unsafe only.
-  5. Confirm three SQLite event rows; unsafe clips have `s3_stored` true. Inspect Postgres + S3 with the README `python -c` commands; check Render logs.
+  1. Set up the Pi system in the car and start the normal edge app (`sudo systemctl start netrapi-edge`, or `python main.py` from `src/main/edge`). Confirm the boot health checks pass.
+  2. Drive to three stop signs. Perform a complete stop, a rolling stop, and a run-through. The live app records and uploads each clip.
+  3. Open each object in AWS. Confirm the clip number and that the footage matches the stop that was driven. In one text file, state whether the coded beeps (1/2/3) worked, and record that all three rows exist in Pi SQLite and Supabase with `s3_stored` true and a matching `s3_key`, and that those opened objects are the matching clip numbers with the matching footage. Audio does not have to be in the video.
+  4. On the production site, open each clip in Try it out detailed playback and confirm the animation plays with the video.
 - **Pass criteria**
-  - All three encounters complete without crash.
-  - Classification matches operator intent; coded beeps for all three phases (1/2/3); clip for rolling stop and run-through only (`record_safe_events=false`).
-  - Complete stop has **no** clip; event metadata **is** persisted (local + cloud JSON, no S3).
-  - Rolling-stop and run-through rows exist in Pi SQLite and Postgres with matching `s3_key`; S3 objects exist; Render logs show ingest POSTs for those events.
+  - A video shows the pipeline classifying complete stop, rolling stop, and run-through, and the three clips uploading to AWS.
+  - One text file, in the operator's words, states whether the coded beeps (1 complete / 2 rolling / 3 run-through) worked, and records that all three rows exist in Pi SQLite and Supabase with `s3_stored` true and a matching `s3_key`, and that each object opened in AWS is that clip number and the footage matches the stop that was driven.
+  - All three phases produce a clip, including the complete stop (`record_safe_events` on).
+  - On production Try it out, each clip plays in detailed playback and the animation runs with the video.
 
 ---
 
@@ -1666,14 +1667,14 @@ Backlogs: **Recording System Design** (TP-16–TP-17), **Detector** (TP-18–TP-
   - Do **not** `systemctl enable netrapi-edge`.
 - **Steps**
   1. `sudo systemctl start netrapi-edge`.
-  2. Confirm the service is active (`systemctl status` / `journalctl -u netrapi-edge`) and the capture process is running.
-  3. `sudo systemctl stop netrapi-edge`.
-  4. Confirm the service is inactive and capture has stopped.
-  5. `systemctl is-enabled netrapi-edge` — must not report `enabled`.
+  2. `journalctl -u netrapi-edge -f` and confirm the boot health checks pass.
+  3. Wave at the camera and confirm capture is running.
+  4. `sudo systemctl status netrapi-edge` and confirm the service is active.
+  5. `sudo systemctl stop netrapi-edge`.
+  6. `sudo systemctl status netrapi-edge` again and confirm the service is inactive.
 - **Pass criteria**
-  - Start and stop by hand succeed.
-  - The unit is not enabled on boot (no capture after a reboot until `systemctl start`).
-  - Evidence: unit file path `src/main/edge/netrapi-edge.service` plus Pi status / journal screenshots.
+  - One video shows, in order: `systemctl start`; `journalctl -u netrapi-edge -f` with the health checks passing; a wave in front of the camera while capture is running; `sudo systemctl status netrapi-edge` active after start; the stop command; `sudo systemctl status netrapi-edge` inactive after stop.
+  - Evidence: that video. Unit file remains `src/main/edge/netrapi-edge.service`. Do not `systemctl enable` the unit.
 
 ### TP-74: 10-hour fixed-config collection and labels
 - **Description**: Verifies at least 10 hours of driving footage after the edge system is operational, with a frozen ML model and config, full-session trips and event clips uploaded to S3, and manual ground-truth labels used for accuracy evaluation.
@@ -1710,7 +1711,7 @@ Covered now:
 - backend deployment and deployed API-key authentication
 - edge ↔ deployed backend E2E (no frontend; verification only)
 - Sprint 7 harnesses under `src/tests/integration/tp_50`–`tp_56` against https://netrapi.onrender.com
-- Sprint 7 ad-hoc: mocked pipeline (AT-7.1), camera + SPACE + stubbed events (AT-7.2), in-car live three-maneuver cloud E2E (AT-7.3)
+- Sprint 7 ad-hoc: mocked pipeline (AT-7.1), camera + SPACE + stubbed events (AT-7.2), in-car three-stop drive of the edge app (AT-7.3, no harness)
 - Sprint 8: boot health, `/ready`, keep-alive→offline, `--drain clips|trips|both` + `--delete-uploaded`, `health_config` snapshot (`src/tests/integration/tp_57`–`tp_62`)
 - Sprint 9: public clip list + 2-minute mint, 20 live URLs, 10/min/IP, real-world Try-it-out list with Field/Calibrated Accuracy, live Field/Calibrated Results (`test_public_clip.py`, `TryItOut.test.tsx`, `App.test.tsx`)
 - Sprint 10: per-clip S3 directory (`clip.mp4` + `areas.json` + `motion.json` + `transitions.json`), public mint inlines sidecar JSON, Try-it-out detailed/simple toggle (`test_playback_json.py`, `test_s3_upload.py`, `TryItOut.test.tsx`)
